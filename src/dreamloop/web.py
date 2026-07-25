@@ -603,15 +603,18 @@ def _symbol_graph_svg(graph: dict[str, list[dict[str, Any]]]) -> str:
     nodes = graph.get("nodes") or []
     if not nodes:
         return ""
-    width = 420
-    height = 260
+    width = 520
+    height = 320
     center_x = width / 2
     center_y = height / 2
-    radius = 92
+    radius = 104
     positions: dict[str, tuple[float, float]] = {}
+    angles: dict[str, float] = {}
     for index, node in enumerate(nodes):
         angle = (2 * math.pi * index / len(nodes)) - (math.pi / 2)
-        positions[str(node["id"])] = (center_x + radius * math.cos(angle), center_y + radius * math.sin(angle))
+        node_id = str(node["id"])
+        positions[node_id] = (center_x + radius * math.cos(angle), center_y + radius * math.sin(angle))
+        angles[node_id] = angle
 
     parts = [f'<svg class="symbol-network" viewBox="0 0 {width} {height}" role="img" aria-label="Symbol network">']
     for edge in graph.get("edges") or []:
@@ -624,12 +627,24 @@ def _symbol_graph_svg(graph: dict[str, list[dict[str, Any]]]) -> str:
             f'<line x1="{source[0]:.1f}" y1="{source[1]:.1f}" x2="{target[0]:.1f}" y2="{target[1]:.1f}" stroke-width="{stroke_width}" />'
         )
     for node in nodes:
-        x, y = positions[str(node["id"])]
-        label = html_lib.escape(str(node["label"]))
+        node_id = str(node["id"])
+        x, y = positions[node_id]
+        angle = angles[node_id]
+        raw_label = str(node["label"])
+        label = html_lib.escape(raw_label)
+        display_label = html_lib.escape(raw_label if len(raw_label) <= 16 else f"{raw_label[:15]}…")
         count = int(node.get("count") or 1)
         circle_radius = 12 + min(count * 3, 12)
+        label_distance = circle_radius + 18
+        label_x = x + math.cos(angle) * label_distance
+        label_y = y + math.sin(angle) * label_distance
+        anchor = "start" if math.cos(angle) > 0.25 else "end" if math.cos(angle) < -0.25 else "middle"
+        parts.append(f'<g><title>{label} ({count})</title>')
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{circle_radius}" />')
-        parts.append(f'<text x="{x:.1f}" y="{y + circle_radius + 14:.1f}">{label}</text>')
+        parts.append(
+            f'<text x="{label_x:.1f}" y="{label_y:.1f}" text-anchor="{anchor}" '
+            f'dominant-baseline="middle">{display_label}</text></g>'
+        )
     parts.append("</svg>")
     return "".join(parts)
 

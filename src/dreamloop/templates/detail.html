@@ -2,9 +2,13 @@
 <html lang="{{ lang }}">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#080711">
+    <meta name="color-scheme" content="dark">
     <title>Dream #{{ dream.id }} / DreamLoop</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260714-type">
+    <link rel="stylesheet" href="{{ url_for('static', path='/tokens.css') }}?v=20260725-fx">
+    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260725-fx">
+    <script src="{{ url_for('static', path='/app.js') }}?v=20260725-fx" defer></script>
   </head>
   <body>
     <div class="app-frame detail-frame">
@@ -26,8 +30,8 @@
         </div>
       </aside>
 
-      <main class="dashboard detail-dashboard page-detail">
-        <div class="detail-toolbar">
+      <main class="dashboard detail-dashboard page-detail" id="main-content">
+        <div class="detail-toolbar" data-reveal style="--reveal-delay: 0ms;">
           <a class="back-link" href="/?lang={{ lang }}">{{ t.back_dashboard }}</a>
           <nav class="language-toggle" aria-label="Language">
             <a href="{{ language_urls.zh }}" data-lang="zh" class="{{ 'active' if lang == 'zh' else '' }}" {% if lang == "zh" %}aria-current="true"{% endif %}>中文</a>
@@ -35,7 +39,7 @@
           </nav>
         </div>
 
-        <article class="detail-hero constellation-sky{% if not dream.visual_memory and not (dream.image and dream.image.status == 'complete') %} detail-hero-single{% endif %}">
+        <article class="detail-hero constellation-sky{% if not dream.visual_memory and not (dream.image and dream.image.status == 'complete') %} detail-hero-single{% endif %}" data-reveal style="--reveal-delay: 70ms; view-transition-name: dream-{{ dream.id }};">
           <div class="detail-hero-copy">
             <p class="eyebrow">{{ dream.dreamed_on }} / {{ dream.analysis_status }}</p>
             <h1>Dream #{{ dream.id }}</h1>
@@ -90,7 +94,7 @@
           </div>
         </article>
 
-        <section class="detail-grid">
+        <section class="detail-grid" data-reveal style="--reveal-delay: 140ms;">
           <article class="panel" id="analysis">
             <div class="section-title">
               <span>{{ t.structured_output }}</span>
