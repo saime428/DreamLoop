@@ -24,7 +24,7 @@ def normalize_visual_accent(value: Any, fallback: str) -> str:
         "#5de2d0": "#8ba87a",
     }
     accent = str(value or fallback).strip().lower()
-    return legacy_accents.get(accent, accent if accent.startswith("#") and len(accent) == 7 else fallback)
+    return legacy_accents.get(accent, accent if re.fullmatch(r"#[0-9a-f]{6}", accent) else fallback)
 
 
 def normalize_visual_memory(payload: dict[str, Any]) -> dict[str, Any]:

@@ -12,7 +12,7 @@ from dreamloop.analysis import REFLECTION_LABELS
 from dreamloop.core import AnalysisUnavailableError, DreamLoop
 from dreamloop.database import connect
 from dreamloop.images import image_status, save_image_config, save_image_secret
-from dreamloop.visuals import compact_visual_title
+from dreamloop.visuals import compact_visual_title, normalize_visual_accent
 
 
 class LanguageAnalyzer:
@@ -762,6 +762,13 @@ def test_legacy_json_string_terms_and_visual_memory_are_sanitized(tmp_path):
     assert visual["accent_1"] == "#8ba87a"
     assert visual["accent_2"] == "#d4a574"
     assert visual["accent_3"] == "#c47a5a"
+
+
+def test_visual_memory_accent_rejects_non_hex_css_input():
+    fallback = "#8ba87a"
+
+    assert normalize_visual_accent("#12abef", fallback) == "#12abef"
+    assert normalize_visual_accent("#;x:y;;", fallback) == fallback
 
 
 def test_generate_visual_memory_creates_local_card_without_external_api(tmp_path):

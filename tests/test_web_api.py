@@ -855,6 +855,8 @@ def test_symbol_graph_api_and_patterns_svg(tmp_path):
     assert {"id": "water", "label": "water", "count": 1} in graph.json()["nodes"]
     assert {"source": "station", "target": "water", "weight": 1} in graph.json()["edges"]
     assert "symbol-network" in patterns.text
+    assert 'dominant-baseline="middle"' in patterns.text
+    assert "<title>water (1)</title>" in patterns.text
     assert "water" in patterns.text
 
 
@@ -1308,7 +1310,7 @@ def test_settings_show_image_provider_without_leaking_secret(tmp_path):
     assert "image-secret-token" not in response.text + str(status_response.json())
 
 
-def test_website_uses_subtle_page_background_assets(tmp_path):
+def test_website_uses_subtle_page_background_and_progressive_fx(tmp_path):
     app = create_app(tmp_path)
     client = TestClient(app)
 
@@ -1339,12 +1341,30 @@ def test_website_uses_subtle_page_background_assets(tmp_path):
         asset = Path("src/dreamloop/static/images/backgrounds") / filename
         assert asset.exists(), filename
         assert asset.stat().st_size > 500_000
-    assert '<main class="dashboard page-dashboard">' in dashboard.text
-    assert '<main class="dashboard page-log">' in log.text
-    assert '<main class="dashboard page-patterns">' in patterns.text
-    assert '<main class="dashboard page-gallery">' in gallery.text
-    assert '<main class="dashboard page-settings">' in settings.text
-    assert '<main class="dashboard detail-dashboard page-detail">' in detail.text
+    assert 'class="dashboard page-dashboard"' in dashboard.text
+    assert 'class="dashboard page-log"' in log.text
+    assert 'class="dashboard page-patterns"' in patterns.text
+    assert 'class="dashboard page-gallery"' in gallery.text
+    assert 'class="dashboard page-settings"' in settings.text
+    assert 'class="dashboard detail-dashboard page-detail"' in detail.text
+    for response in (dashboard, log, patterns, gallery, settings, detail):
+        assert "/static/tokens.css?v=20260725-fx" in response.text
+        assert "/static/app.js?v=20260725-fx" in response.text
+        assert "data-reveal" in response.text
+    assert "data-count=" in dashboard.text
+    assert f"view-transition-name: dream-{dream_id}" in detail.text
+
+    style = Path("src/dreamloop/static/style.css").read_text(encoding="utf-8")
+    tokens = Path("src/dreamloop/static/tokens.css").read_text(encoding="utf-8")
+    script = Path("src/dreamloop/static/app.js").read_text(encoding="utf-8")
+    assert "var(--page-bg)" in style
+    assert "opacity: var(--page-bg-opacity" in style
+    assert "overflow-x: clip" in style
+    assert "@view-transition" in style
+    assert "--ease-out: cubic-bezier(0.22, 1, 0.36, 1)" in tokens
+    assert "prefers-reduced-motion: reduce" in script
+    assert "IntersectionObserver" in script
+    assert "requestAnimationFrame" in script
     assert "product-visual-card" not in dashboard.text
     assert "readme-workflow-review.png" not in dashboard.text
     assert "readme-local-first-privacy.png" not in settings.text

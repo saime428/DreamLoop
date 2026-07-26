@@ -1,0 +1,82 @@
+/* Hallmark · macrostructure: Workbench · primary workspace with persistent rail
+ * theme: Lumen (DreamLoop adaptation) · accent: brass amber ~4% · studied: no
+ * contrast: pass (40–41) · nav: N3 · footer: n/a · slop: pass (42–45)
+ * honest: pass (46) · chrome: pass (47) · tokens: pass (48) · responsive: pass (49)
+ * icons: pass (30) · mobile: pass (34, 49, 50–57)
+ */
+
+:root {
+  color-scheme: dark;
+
+  --color-canvas: oklch(10.5% 0.025 292);
+  --color-canvas-2: oklch(13% 0.032 292);
+  --color-surface: oklch(16.5% 0.038 292);
+  --color-surface-2: oklch(19% 0.042 292);
+  --color-text: oklch(95% 0.014 292);
+  --color-text-soft: oklch(82% 0.026 292);
+  --color-muted: oklch(66% 0.036 292);
+  --color-quiet: oklch(59% 0.032 292);
+  --color-accent: oklch(82% 0.105 82);
+  --color-accent-strong: oklch(87% 0.115 82);
+  --color-accent-muted: oklch(65% 0.085 82);
+  --color-accent-ink: var(--color-canvas);
+  --color-success: oklch(80% 0.105 135);
+  --color-danger: oklch(68% 0.12 24);
+  --color-clay: oklch(66% 0.075 12);
+  --color-rule: oklch(34% 0.052 292 / 0.58);
+  --color-rule-strong: oklch(49% 0.072 292 / 0.72);
+  --color-shadow: oklch(4% 0.018 292 / 0.34);
+  --color-cool-accent: rgb(125 102 190);
+  --color-cool-accent-deep: rgb(104 79 174);
+  --color-cool-accent-bright: rgb(151 125 220);
+  --color-warm-accent-soft: rgb(226 193 129);
+  --color-warm-accent-legacy: rgb(212 165 116);
+  --color-success-legacy: rgb(139 168 122);
+  --color-success-online: rgb(180 226 142);
+  --color-danger-legacy: rgb(196 122 90);
+  --color-violet-edge: rgb(139 110 232);
+  --color-violet-node: rgb(101 77 165);
+  --color-canvas-legacy: rgb(8 7 17);
+  --color-paper-highlight: rgb(255 255 255);
+  --color-heat-0: rgb(27 24 49);
+  --color-heat-1: rgb(48 39 85);
+  --color-heat-2: rgb(74 57 122);
+  --color-heat-3: rgb(101 77 165);
+  --color-heat-4: rgb(139 110 232);
+  --color-visual-a: rgb(139 168 122);
+  --color-visual-b: rgb(212 165 116);
+  --color-visual-c: rgb(196 122 90);
+
+  --ink: var(--color-canvas);
+  --ink-2: var(--color-canvas-2);
+  --paper: var(--color-surface);
+  --paper-2: var(--color-surface-2);
+  --text: var(--color-text);
+  --text-soft: var(--color-text-soft);
+  --muted: var(--color-muted);
+  --quiet: var(--color-quiet);
+  --amber: var(--color-accent);
+  --amber-2: var(--color-accent-strong);
+  --amber-dim: var(--color-accent-muted);
+  --accent-ink: var(--color-accent-ink);
+  --sage: var(--color-success);
+  --rust: var(--color-danger);
+  --clay: var(--color-clay);
+  --line: var(--color-rule);
+  --line-strong: var(--color-rule-strong);
+  --shadow: var(--color-shadow);
+
+  --font-display: "Noto Serif SC", serif;
+  --font-body: "Noto Sans SC", sans-serif;
+  --font-mono: "Cascadia Mono", "Noto Sans SC", monospace;
+
+  --radius-hero: 16px;
+  --radius-panel: 10px;
+  --radius-control: 6px;
+
+  --dur-s: 180ms;
+  --dur-m: 360ms;
+  --dur-l: 720ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}

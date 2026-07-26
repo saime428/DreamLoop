@@ -2,9 +2,13 @@
 <html lang="{{ lang }}">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>DreamLoop</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260714-type">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#080711">
+    <meta name="color-scheme" content="dark">
+    <title>{% if page == "dashboard" %}{{ t.dashboard_title }}{% elif page == "log" %}{{ t.log_title }}{% elif page == "patterns" %}{{ t.nav_patterns }}{% elif page == "gallery" %}{{ t.gallery_title }}{% else %}{{ t.nav_settings }}{% endif %} / DreamLoop</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/tokens.css') }}?v=20260725-fx">
+    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260725-fx">
+    <script src="{{ url_for('static', path='/app.js') }}?v=20260725-fx" defer></script>
   </head>
   <body>
     <div class="app-frame">
@@ -26,8 +30,8 @@
         </div>
       </aside>
 
-      <main class="dashboard page-{{ page }}">
-        <header class="topbar">
+      <main class="dashboard page-{{ page }}" id="main-content">
+        <header class="topbar" data-reveal style="--reveal-delay: 0ms;">
           <div>
             {% if page == "dashboard" %}
               <p class="eyebrow">{{ t.dashboard_eyebrow }}</p>
@@ -71,7 +75,7 @@
         </header>
 
         {% if page == "dashboard" %}
-        <section class="dashboard-hero constellation-sky">
+        <section class="dashboard-hero constellation-sky" data-reveal style="--reveal-delay: 70ms;">
           <article class="hero-copy">
             <p class="eyebrow">{{ t.quick_loop }}</p>
             <h2>{{ t.dashboard_hero_title }}</h2>
@@ -91,17 +95,17 @@
           </article>
         </section>
 
-        <section class="status-strip dashboard-stats">
+        <section class="status-strip dashboard-stats" data-reveal style="--reveal-delay: 140ms;">
           {% for stat in dashboard_stats[:4] %}
             <div>
               <span>{{ stat.label }}</span>
-              <strong>{{ stat.value }}</strong>
+              <strong{% if loop.index <= 2 %} data-count="{{ stat.value }}"{% endif %}>{{ stat.value }}</strong>
               <small>{{ stat.detail }}</small>
             </div>
           {% endfor %}
         </section>
 
-        <section class="dashboard-grid">
+        <section class="dashboard-grid" data-reveal style="--reveal-delay: 210ms;">
           <article class="panel">
             <div class="section-title">
               <span>{{ t.pattern_map }}</span>
@@ -126,7 +130,7 @@
             </div>
             <div class="recent-list">
               {% for dream in recent_dreams %}
-                <a class="recent-row" href="/dreams/{{ dream.id }}?lang={{ lang }}">
+                <a class="recent-row" href="/dreams/{{ dream.id }}?lang={{ lang }}" style="view-transition-name: dream-{{ dream.id }};">
                   <span>#{{ dream.id }} / {{ dream.dreamed_on }}</span>
                   <strong>{{ dream.content }}</strong>
                 </a>
@@ -144,7 +148,7 @@
         </section>
 
         {% elif page == "log" %}
-        <section class="primary-workbench">
+        <section class="primary-workbench" data-reveal style="--reveal-delay: 70ms;">
           <article class="dream-compose">
             <div class="section-title">
               <span>{{ t.local_write }}</span>
@@ -330,7 +334,7 @@
         </section>
 
         {% if log_dreams %}
-        <section class="log-page-grid">
+        <section class="log-page-grid" data-reveal style="--reveal-delay: 140ms;">
           <article class="panel">
             <div class="section-title">
               <span>{{ t.local_logbook }}</span>
@@ -344,7 +348,7 @@
             {% endif %}
             <div class="dream-grid">
               {% for dream in log_dreams %}
-                <a class="dream-card" href="/dreams/{{ dream.id }}?lang={{ lang }}">
+                <a class="dream-card" href="/dreams/{{ dream.id }}?lang={{ lang }}" style="view-transition-name: dream-{{ dream.id }};">
                   <span>#{{ dream.id }} / {{ dream.dreamed_on }}</span>
                   <strong>{{ dream.content }}</strong>
                   <small>{{ dream.manual_mood or (dream.analysis.emotional_tone if dream.analysis else t.no_mood) }} / {{ ", ".join(dream.tags) or t.no_tags }}</small>
@@ -356,7 +360,7 @@
         {% endif %}
 
         {% elif page == "patterns" %}
-        <section class="pattern-grid">
+        <section class="pattern-grid" data-reveal style="--reveal-delay: 70ms;">
           <article class="panel pattern-calendar">
             <div class="section-title">
               <span>{{ t.pattern_map }}</span>
@@ -474,9 +478,9 @@
         </section>
 
         {% elif page == "gallery" %}
-        <section class="gallery-grid">
+        <section class="gallery-grid" data-reveal style="--reveal-delay: 70ms;">
           {% for dream in gallery_cards %}
-            <a class="gallery-card constellation-sky" href="/dreams/{{ dream.id }}?lang={{ lang }}" style="--visual-a: {{ dream.visual_memory.accent_1 if dream.visual_memory else '#8ba87a' }}; --visual-b: {{ dream.visual_memory.accent_2 if dream.visual_memory else '#d4a574' }}; --visual-c: {{ dream.visual_memory.accent_3 if dream.visual_memory else '#c47a5a' }};">
+            <a class="gallery-card constellation-sky" href="/dreams/{{ dream.id }}?lang={{ lang }}" style="--visual-a: {{ dream.visual_memory.accent_1 if dream.visual_memory else 'var(--color-visual-a)' }}; --visual-b: {{ dream.visual_memory.accent_2 if dream.visual_memory else 'var(--color-visual-b)' }}; --visual-c: {{ dream.visual_memory.accent_3 if dream.visual_memory else 'var(--color-visual-c)' }}; view-transition-name: dream-{{ dream.id }};">
               {% if dream.image and dream.image.status == "complete" %}
                 <img class="dream-image" src="{{ dream.image.image_url }}" alt="{{ t.dream_image_title }}">
               {% endif %}
@@ -509,7 +513,7 @@
         </section>
 
         {% elif page == "settings" %}
-        <section class="settings-grid">
+        <section class="settings-grid" data-reveal style="--reveal-delay: 70ms;">
           <article class="panel settings-panel">
             <div class="section-title">
               <span>{{ t.settings_eyebrow }}</span>

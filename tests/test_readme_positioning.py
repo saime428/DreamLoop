@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from pathlib import Path
 
 
@@ -112,12 +111,14 @@ def test_release_assets_and_docs_exist():
 
 def test_dashboard_css_has_subtle_transitions_and_reduced_motion():
     css = Path("src/dreamloop/static/style.css").read_text(encoding="utf-8")
+    script = Path("src/dreamloop/static/app.js").read_text(encoding="utf-8")
     index = Path("src/dreamloop/templates/index.html").read_text(encoding="utf-8")
     web = Path("src/dreamloop/web.py").read_text(encoding="utf-8")
 
-    assert "@keyframes page-soft-enter" in css
     assert "@keyframes dl-breathe" in css
     assert "prefers-reduced-motion: reduce" in css
+    assert "prefers-reduced-motion: reduce" in script
+    assert "IntersectionObserver" in script
     assert "font-variant-numeric: tabular-nums" in css
     assert "::-webkit-scrollbar-thumb" in css
     assert "backdrop-filter" not in css
@@ -129,7 +130,7 @@ def test_dashboard_css_has_subtle_transitions_and_reduced_motion():
     assert index.count('class="empty-state-icon"') == 3
     assert "v0.1" not in web
     assert ".dashboard-hero h2" in css
-    assert "font-size: clamp(" not in css
+    assert "font-size: clamp(2.25rem, 4vw, 3.25rem)" in css
 
 
 def test_page_background_layer_sits_behind_content_but_above_page_floor():
@@ -139,22 +140,24 @@ def test_page_background_layer_sits_behind_content_but_above_page_floor():
     assert ".dashboard > *" in css
     assert ".dashboard::before {\n  z-index: 0;" in css
     assert ".dashboard::after {\n  z-index: 0;" in css
-    assert "--page-bg-opacity: 1" in css
+    assert "opacity: var(--page-bg-opacity" in css
+    assert "var(--page-bg)" in css
 
 
 def test_dashboard_css_uses_reference_violet_tokens_without_remote_fonts():
     css = Path("src/dreamloop/static/style.css").read_text(encoding="utf-8")
+    tokens = Path("src/dreamloop/static/tokens.css").read_text(encoding="utf-8")
 
-    assert "--ink: #080711" in css
-    assert "--paper: #110e24" in css
-    assert "--amber: #e2c181" in css
-    assert "--sage: #a7d18d" in css
-    assert "--rust: #d07d7d" in css
-    assert "fonts.googleapis" not in css
-    assert "@import url(" not in css
-    assert "--violet" not in css
-    assert "--cyan" not in css
-    assert "--rose" not in css
+    assert "--color-canvas: oklch(" in tokens
+    assert "--color-surface: oklch(" in tokens
+    assert "--color-accent: oklch(" in tokens
+    assert "--color-success: oklch(" in tokens
+    assert "--color-danger: oklch(" in tokens
+    assert "fonts.googleapis" not in css + tokens
+    assert "@import url(" not in css + tokens
+    assert "--violet" not in css + tokens
+    assert "--cyan" not in css + tokens
+    assert "--rose" not in css + tokens
 
 
 def test_frontend_removes_neon_starfield_treatment():
@@ -192,8 +195,9 @@ def test_frontend_prioritizes_capture_and_bundles_chinese_fonts():
     assert Path("src/dreamloop/static/fonts/cascadia/OFL.txt").exists()
 
 
-def test_frontend_uses_pinned_full_cmap_fonts_and_fixed_type_scale():
+def test_frontend_uses_pinned_full_cmap_fonts_and_fluid_display_scale():
     css = Path("src/dreamloop/static/style.css").read_text(encoding="utf-8")
+    tokens = Path("src/dreamloop/static/tokens.css").read_text(encoding="utf-8")
     font_dir = Path("src/dreamloop/static/fonts/noto")
     expected_hashes = {
         "NotoSansSC-DreamLoop.woff2": "aef8c34277afad81ecd0227138a830263c0caea65b7aea66d1195395f097b55a",
@@ -203,14 +207,17 @@ def test_frontend_uses_pinned_full_cmap_fonts_and_fixed_type_scale():
     }
 
     for name, expected in expected_hashes.items():
-        digest = hashlib.sha256((font_dir / name).read_bytes()).hexdigest()
+        payload = (font_dir / name).read_bytes()
+        if name.endswith(".txt"):
+            payload = payload.replace(b"\r\n", b"\n")
+        digest = hashlib.sha256(payload).hexdigest()
         assert digest == expected
 
-    assert '--font-display: "Noto Serif SC", serif' in css
-    assert '--font-body: "Noto Sans SC", sans-serif' in css
-    assert '--font-mono: "Cascadia Mono", "Noto Sans SC", monospace' in css
+    assert '--font-display: "Noto Serif SC", serif' in tokens
+    assert '--font-body: "Noto Sans SC", sans-serif' in tokens
+    assert '--font-mono: "Cascadia Mono", "Noto Sans SC", monospace' in tokens
     assert css.count("?v=20260714-full-cmap") == 2
-    assert not re.search(r"font-size:\s*clamp\([^;]*vw", css)
+    assert "font-size: clamp(2.25rem, 4vw, 3.25rem)" in css
     assert "font-size: 10px" not in css
     assert "font-size: 11px" not in css
     assert "letter-spacing: 0.08em" not in css
