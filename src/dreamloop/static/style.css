@@ -593,10 +593,16 @@ a {
 }
 
 .recent-row strong {
+  display: -webkit-box;
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 400;
   line-height: 1.18;
+  max-height: 3.54em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .mini-heatmap {
@@ -1026,6 +1032,23 @@ button,
 
 .heat-level-4 {
   background: var(--color-heat-4);
+}
+
+/* Cell ink flips per level to hold >=4.5:1 on the violet ramp: text-soft is
+   7.7:1 / 5.5:1 on heat-1/2, text 5.7:1 on heat-3; heat-4 is bright enough
+   that only dark ink passes (5.4:1 - light text tops out at 3.3:1). */
+.heat-level-1,
+.heat-level-2 {
+  color: var(--text-soft);
+}
+
+.heat-level-3 {
+  color: var(--text);
+}
+
+.heat-level-4,
+.heat-level-4 strong {
+  color: var(--ink);
 }
 
 .spectrum-list,
@@ -1559,10 +1582,16 @@ button:disabled {
 
 .dream-card strong {
   color: var(--text);
+  display: -webkit-box;
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 600;
   line-height: 1.2;
+  max-height: 7.2em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
 }
 
 .dream-card span,
@@ -2008,6 +2037,28 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--amber-2);
   outline-offset: 3px;
+}
+
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 40;
+  border-radius: var(--radius-control);
+  background: var(--amber);
+  color: var(--accent-ink);
+  font-size: 14px;
+  padding: 10px 16px;
+  text-decoration: none;
+  transform: translateY(calc(-100% - 16px));
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+main[tabindex="-1"]:focus {
+  outline: none;
 }
 
 .fx-ready [data-reveal] {

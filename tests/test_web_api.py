@@ -4,12 +4,13 @@ import html
 import json
 import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
 from dreamloop.analysis import StaticAnalyzer, load_ai_config, normalize_analysis
-from dreamloop.images import save_image_config, save_image_secret
+from dreamloop.images import load_image_config, save_image_config, save_image_secret
 from dreamloop.web import create_app
 
 
@@ -43,6 +44,152 @@ class FakeImageGenerator:
     def generate(self, prompt: str) -> bytes:
         self.prompt = prompt
         return b"\x89PNG\r\n\x1a\nfake-web-image"
+
+
+class FailingImageGenerator:
+    provider = "local_comfyui"
+    model = "broken-image-model"
+
+    def generate(self, prompt: str) -> bytes:
+        raise RuntimeError("image backend exploded")
+
+
+def _draft_id_from_location(location: str) -> str:
+    return parse_qs(urlsplit(location).query)["draft"][0]
+
+
+def test_token_auth_blocks_requests_without_or_with_wrong_credentials(tmp_path):
+    app = create_app(tmp_path, auth_token="secret-token")
+    client = TestClient(app)
+
+    home = client.get("/")
+    api = client.get("/api/dreams")
+    static = client.get("/static/style.css")
+    wrong_query = client.get("/?token=wrong-token")
+    wrong_header = client.get("/api/dreams", headers={"X-DreamLoop-Token": "wrong-token"})
+
+    assert home.status_code == 401
+    assert "token" in home.text
+    assert api.status_code == 401
+    assert api.json()["detail"]
+    assert api.headers["content-type"].startswith("application/json")
+    assert static.status_code == 401
+    assert wrong_query.status_code == 401
+    assert wrong_header.status_code == 401
+
+
+def test_token_auth_rejects_non_ascii_token_without_crashing(tmp_path):
+    app = create_app(tmp_path, auth_token="secret-token")
+    client = TestClient(app)
+
+    # compare_digest raises TypeError on non-ASCII str, which would surface as 500.
+    assert client.get("/?token=Āabc").status_code == 401
+    # Headers arrive as latin-1 bytes on the wire, so non-ASCII reaches us there too.
+    assert client.get("/", headers={"X-DreamLoop-Token": "café".encode("latin-1")}).status_code == 401
+
+
+def test_token_auth_accepts_query_header_and_cookie(tmp_path):
+    token = "secret-token"
+    app = create_app(tmp_path, auth_token=token)
+
+    query_client = TestClient(app)
+    via_query = query_client.get(f"/log?lang=en&token={token}")
+    assert via_query.status_code == 200
+    handoff = via_query.history[0]
+    assert handoff.status_code == 303
+    # The token is swapped for a cookie and dropped from the URL so it stops
+    # landing in browser history and access logs; other params survive.
+    assert "token=" not in str(via_query.url)
+    assert "lang=en" in str(via_query.url)
+    set_cookie = handoff.headers.get("set-cookie", "").lower()
+    assert "dreamloop_token=" in set_cookie
+    assert "httponly" in set_cookie
+    assert "samesite=strict" in set_cookie
+    followup = query_client.get("/")
+    assert followup.status_code == 200
+    assert "set-cookie" not in followup.headers
+
+    header_client = TestClient(app, headers={"X-DreamLoop-Token": token})
+    assert header_client.get("/api/dreams").status_code == 200
+
+    cookie_client = TestClient(app, cookies={"dreamloop_token": token})
+    assert cookie_client.get("/").status_code == 200
+
+    # API paths keep ?token= usable: a scripted client has no cookie jar.
+    api_client = TestClient(app)
+    via_api_query = api_client.get(f"/api/dreams?token={token}")
+    assert via_api_query.status_code == 200
+    assert via_api_query.history == []
+
+
+def test_loopback_app_without_token_stays_open(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+
+    assert client.get("/").status_code == 200
+    assert client.post("/api/dreams", json={"content": "No auth needed on loopback."}).status_code == 201
+
+
+def test_missing_origin_write_from_non_loopback_client_is_rejected(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app, client=("203.0.113.7", 51234))
+
+    response = client.post("/api/dreams", json={"content": "Attack dream."})
+
+    assert response.status_code == 403
+    assert app.state.loop.list_dreams() == []
+
+
+def test_missing_origin_write_is_allowed_when_auth_is_explicitly_disabled(tmp_path):
+    # `dreamloop web --host 0.0.0.0 --no-auth` (and the bundled compose demo)
+    # has no token to hand a scripted client, so the JSON API stays usable.
+    app = create_app(tmp_path, allow_unauthenticated_writes=True)
+    client = TestClient(app, client=("172.18.0.1", 51234))
+
+    response = client.post("/api/dreams", json={"content": "Posted through docker-proxy."})
+
+    assert response.status_code == 201
+    assert len(app.state.loop.list_dreams()) == 1
+
+
+def test_cross_origin_write_still_blocked_when_auth_is_disabled(tmp_path):
+    app = create_app(tmp_path, allow_unauthenticated_writes=True)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/dreams",
+        json={"content": "CSRF attempt."},
+        headers={"Origin": "http://attacker.example"},
+    )
+
+    assert response.status_code == 403
+    assert app.state.loop.list_dreams() == []
+
+
+def test_missing_origin_write_from_non_loopback_client_with_token_is_allowed(tmp_path):
+    app = create_app(tmp_path, auth_token="secret-token")
+    client = TestClient(
+        app,
+        client=("203.0.113.7", 51234),
+        headers={"X-DreamLoop-Token": "secret-token"},
+    )
+
+    response = client.post("/api/dreams", json={"content": "Remote but authenticated."})
+
+    assert response.status_code == 201
+
+
+def test_web_token_is_generated_once_and_reused(tmp_path, monkeypatch):
+    from dreamloop.cli import _load_or_create_web_token
+
+    monkeypatch.chdir(tmp_path)
+
+    first = _load_or_create_web_token()
+    second = _load_or_create_web_token()
+
+    assert first == second
+    assert len(first) >= 32
+    assert (tmp_path / ".dreamloop" / "web_token").read_text(encoding="utf-8").strip() == first
 
 
 def test_web_rejects_cross_origin_writes_and_untrusted_hosts(tmp_path):
@@ -1348,8 +1495,8 @@ def test_website_uses_subtle_page_background_and_progressive_fx(tmp_path):
     assert 'class="dashboard page-settings"' in settings.text
     assert 'class="dashboard detail-dashboard page-detail"' in detail.text
     for response in (dashboard, log, patterns, gallery, settings, detail):
-        assert "/static/tokens.css?v=20260725-fx" in response.text
-        assert "/static/app.js?v=20260725-fx" in response.text
+        assert re.search(r'/static/tokens\.css\?v=[\w-]+"', response.text)
+        assert re.search(r'/static/app\.js\?v=[\w-]+"', response.text)
         assert "data-reveal" in response.text
     assert "data-count=" in dashboard.text
     assert f"view-transition-name: dream-{dream_id}" in detail.text
@@ -1447,3 +1594,250 @@ def test_pattern_tracking_api_returns_similar_and_trends(tmp_path):
     assert similar.json()[0]["id"] == second
     assert trends.status_code == 200
     assert trends.json()["tags"][0] == {"name": "water", "count": 2}
+
+
+def test_draft_analyze_redirects_to_bookmarkable_draft_url(tmp_path):
+    app = create_app(tmp_path)
+    analyzer = LanguageAwareAnalyzer()
+    app.state.analyzer = analyzer
+    client = TestClient(app)
+
+    response = client.post(
+        "/drafts/analyze?lang=zh",
+        data={"content": "我打开了一扇发光的门。"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("/log?")
+    assert "lang=zh" in location
+    draft_id = _draft_id_from_location(location)
+
+    first = client.get(location)
+    refreshed = client.get(location)
+    assert first.status_code == refreshed.status_code == 200
+    assert "一场关于发现隐藏之门的梦。" in refreshed.text
+    assert "草稿分析" in refreshed.text
+    assert f'action="/drafts/save?lang=zh&draft={draft_id}"' in refreshed.text
+    # Refreshing the draft URL must not re-run the analyzer or persist a dream.
+    assert analyzer.calls == [("我打开了一扇发光的门。", "zh")]
+    assert app.state.loop.list_dreams() == []
+
+    stale = client.get("/log?lang=zh&draft=does-not-exist")
+    assert stale.status_code == 200
+    assert 'action="/drafts/save?' not in stale.text
+
+
+def test_saving_analyzed_draft_deletes_stored_draft(tmp_path):
+    app = create_app(tmp_path)
+    app.state.analyzer = LanguageAwareAnalyzer()
+    client = TestClient(app)
+
+    analyzed = client.post(
+        "/drafts/analyze?lang=en",
+        data={"content": "I opened a glowing door."},
+        follow_redirects=False,
+    )
+    draft_id = _draft_id_from_location(analyzed.headers["location"])
+    assert app.state.loop.get_draft(draft_id) is not None
+
+    saved = client.post(
+        f"/drafts/save?lang=en&draft={draft_id}",
+        data={
+            "content": "I opened a glowing door.",
+            "analysis_json": json.dumps(
+                {
+                    "emotional_tone": "curious",
+                    "symbols": ["door"],
+                    "themes": ["discovery"],
+                    "summary": "A dream about finding a hidden door.",
+                    "confidence": 0.84,
+                }
+            ),
+            "analysis_language": "en",
+            "reflections_json": "{}",
+        },
+        follow_redirects=False,
+    )
+
+    assert saved.status_code == 303
+    assert saved.headers["location"] == "/dreams/1?lang=en"
+    assert app.state.loop.get_draft(draft_id) is None
+    assert client.get("/api/dreams/1?lang=en").json()["analysis"]["symbols"] == ["door"]
+
+
+def test_drafts_are_pruned_by_count_and_age(tmp_path):
+    app = create_app(tmp_path)
+    loop = app.state.loop
+    analysis_json = json.dumps({"summary": "A short dream about a quiet door."})
+
+    ids = [
+        loop.save_draft(f"Dream number {index}.", language="en", analysis_json=analysis_json)
+        for index in range(25)
+    ]
+
+    with loop._connect() as db:
+        remaining = db.execute("SELECT COUNT(*) FROM dream_drafts").fetchone()[0]
+    assert remaining == 20
+    assert loop.get_draft(ids[0]) is None
+    assert loop.get_draft(ids[-1]) is not None
+
+    with loop._connect() as db:
+        db.execute(
+            "UPDATE dream_drafts SET created_at = '2020-01-01T00:00:00' WHERE id = ?",
+            (ids[-1],),
+        )
+    loop.prune_drafts()
+    assert loop.get_draft(ids[-1]) is None
+
+
+def test_web_analyze_form_returns_404_for_missing_dream(tmp_path):
+    app = create_app(tmp_path)
+    app.state.analyzer = LanguageAwareAnalyzer()
+    client = TestClient(app)
+
+    response = client.post("/dreams/999/analyze?lang=en", follow_redirects=False)
+
+    assert response.status_code == 404
+
+
+def test_image_form_failure_redirects_with_visible_error(tmp_path):
+    app = create_app(tmp_path)
+    app.state.analyzer = LanguageAwareAnalyzer()
+    app.state.image_generator = FailingImageGenerator()
+    client = TestClient(app)
+    dream_id = client.post("/api/dreams", json={"content": "I found a silver train."}).json()["id"]
+    client.post(f"/api/dreams/{dream_id}/analyze?lang=en")
+
+    response = client.post(
+        f"/dreams/{dream_id}/image?lang=en",
+        data={"analysis_language": "en"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/dreams/{dream_id}?lang=en&analysis_error=image"
+    detail = client.get(response.headers["location"])
+    assert detail.status_code == 200
+    assert "Image generation failed" in detail.text
+
+
+def test_settings_image_provider_form_saves_and_validates(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    secrets_file = tmp_path / ".dreamloop" / "secrets.env"
+
+    cloud = client.post(
+        "/settings/image?lang=en",
+        data={
+            "provider": "cloud_openai_compatible",
+            "model": "image-model",
+            "base_url": "https://images.example/v1",
+            "api_key": "cloud-image-secret",
+        },
+        follow_redirects=False,
+    )
+    assert cloud.status_code == 303
+    assert cloud.headers["location"] == "/settings?lang=en&saved=1"
+    assert load_image_config(tmp_path)["provider"] == "cloud_openai_compatible"
+    assert "IMAGE_API_KEY=cloud-image-secret" in secrets_file.read_text(encoding="utf-8")
+
+    local = client.post(
+        "/settings/image?lang=en",
+        data={"provider": "local_card", "model": "", "base_url": "", "api_key": "ignored-key"},
+        follow_redirects=False,
+    )
+    assert local.status_code == 303
+    assert load_image_config(tmp_path)["provider"] == "local_card"
+    assert "ignored-key" not in secrets_file.read_text(encoding="utf-8")
+
+    invalid = client.post(
+        "/settings/image?lang=en",
+        data={"provider": "not-a-provider", "model": "", "base_url": "", "api_key": ""},
+    )
+    assert invalid.status_code == 400
+    assert "Unsupported image provider" in invalid.json()["detail"]
+
+
+def test_api_import_ics_maps_errors_to_http_statuses(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    imports = tmp_path / ".dreamloop" / "imports"
+
+    good = imports / "events.ics"
+    good.write_text(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:evt-1\nDTSTART:20260701\n"
+        "SUMMARY:Kickoff\nEND:VEVENT\nEND:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    imported = client.post("/api/import/ics", params={"path": str(good)})
+    assert imported.status_code == 200
+    assert imported.json() == {"imported": 1}
+
+    outside = tmp_path / "outside.ics"
+    outside.write_text("BEGIN:VCALENDAR\nEND:VCALENDAR\n", encoding="utf-8")
+    escaped = client.post("/api/import/ics", params={"path": str(outside)})
+    assert escaped.status_code == 400
+
+    missing = client.post("/api/import/ics", params={"path": str(imports / "missing.ics")})
+    assert missing.status_code == 404
+
+    bad_date = imports / "bad-date.ics"
+    bad_date.write_text(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:2026AB01\nEND:VEVENT\nEND:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    broken = client.post("/api/import/ics", params={"path": str(bad_date)})
+    assert broken.status_code == 400
+
+
+def test_api_weather_sync_uses_fetcher_without_network(tmp_path, monkeypatch):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    payload = {
+        "daily": {
+            "time": ["2026-07-25", "2026-07-26"],
+            "temperature_2m_max": [30.1, 29.4],
+            "temperature_2m_min": [22.0, 21.5],
+            "precipitation_sum": [0.0, 1.2],
+            "weather_code": [1, 61],
+        }
+    }
+    monkeypatch.setattr("dreamloop.core.fetch_open_meteo", lambda lat, lon: payload)
+
+    response = client.post("/api/weather/sync", json={"lat": 31.2, "lon": 121.5})
+
+    assert response.status_code == 200
+    assert response.json() == {"synced": 2}
+    with app.state.loop._connect() as db:
+        stored = db.execute("SELECT COUNT(*) FROM weather_daily").fetchone()[0]
+    assert stored == 2
+
+
+def test_api_analyze_pending_analyzes_all_missing_language_analyses(tmp_path, monkeypatch):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    first = client.post("/api/dreams", json={"content": "I watched the rain."}).json()["id"]
+    second = client.post("/api/dreams", json={"content": "I opened a hidden door."}).json()["id"]
+    monkeypatch.setattr(
+        "dreamloop.core.build_analyzer",
+        lambda root: StaticAnalyzer(
+            {
+                "emotional_tone": "curious",
+                "symbols": ["door"],
+                "themes": ["discovery"],
+                "summary": "A dream about finding a hidden door.",
+                "confidence": 0.84,
+            }
+        ),
+    )
+
+    response = client.post("/api/analyze/pending?lang=en")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["analyzed"] == [first, second]
+    assert body["language"] == "en"
+    assert body["ai_configured"] is True
+    assert client.get(f"/api/dreams/{first}?lang=en").json()["analysis"]["symbols"] == ["door"]

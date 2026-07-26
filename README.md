@@ -82,6 +82,14 @@ docker compose up
 
 Open `http://localhost:8765`. Demo data is only added when the local store is empty. Docker Compose stores `.dreamloop/` in the `dreamloop-data` named volume; switch the volume to `./.dreamloop:/app/.dreamloop` if you want host-visible files.
 
+To run the prebuilt release image instead of building from source:
+
+```bash
+docker run -p 127.0.0.1:8765:8765 -v dreamloop-data:/app/.dreamloop ghcr.io/saime428/dreamloop:latest
+```
+
+Keep the `127.0.0.1:` prefix on `-p`: a plain `-p 8765:8765` publishes the app to your whole local network. This image still enables token auth in that case (the access URL is in `docker logs`), but the bundled `docker-compose.yml` turns the token off — see [Network exposure](#network-exposure).
+
 ### Markdown / Obsidian export
 
 ```bash
@@ -160,6 +168,14 @@ The same FastAPI app exposes JSON endpoints for dreams, feedback, images, heatma
 - DeepSeek/OpenAI/custom providers only run after explicit configuration.
 - API keys live in `.dreamloop/secrets.env`; secrets do not belong in commits.
 
+### Network exposure
+
+`dreamloop web` binds to `127.0.0.1` by default, so the app is only reachable from your own machine and needs no authentication. Keep the default loopback binding — the bundled `docker-compose.yml` already publishes only `127.0.0.1:8765` on the host — unless you fully trust the network. See [SECURITY.md](SECURITY.md) for the threat model.
+
+### Access token on non-loopback binds
+
+Starting with a non-loopback host (for example `dreamloop web --host 0.0.0.0`) automatically enables token auth: the startup output prints an access URL ending in `?token=...` — open that URL once and a browser cookie keeps you signed in. The token persists in `.dreamloop/web_token`; set `DREAMLOOP_TOKEN` to pin your own. In Docker, find the access URL with `docker logs <container>` (or `docker compose logs dreamloop`). `--no-auth` or `DREAMLOOP_NO_AUTH=1` disables the token, which exposes your entire journal, unauthenticated, to anyone who can reach the address — the bundled compose file sets it only because its port stays on the host's loopback.
+
 ## Local Data Model
 
 ```text
@@ -171,6 +187,8 @@ The same FastAPI app exposes JSON endpoints for dreams, feedback, images, heatma
   exports/
   imports/
 ```
+
+`.dreamloop/` is created relative to the current working directory. Run DreamLoop from one fixed directory: launching it somewhere else creates a new, empty journal there instead of opening your existing one.
 
 ## Status
 

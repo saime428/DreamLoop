@@ -6,6 +6,13 @@ services:
       - "127.0.0.1:8765:8765"
     environment:
       DREAMLOOP_DEMO_LANGUAGE: en
+      # Safe to disable token auth here because `ports` publishes only to the
+      # host's loopback (127.0.0.1) and this file defines no other service:
+      # nothing outside this machine can connect. Add a service to this compose
+      # file and it can reach port 8765 directly, bypassing that limit.
+      # Remove this line (or change `ports`) and the app enables token auth —
+      # find the access URL with ?token=... in `docker compose logs dreamloop`.
+      DREAMLOOP_NO_AUTH: "1"
     command: >
       sh -c "dreamloop init &&
       dreamloop demo --if-empty --language $${DREAMLOOP_DEMO_LANGUAGE:-en} &&

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import html as html_lib
+import logging
 import math
+import secrets
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,8 @@ from .analysis import (
 from .core import AnalysisUnavailableError, DreamLoop, call_analyzer
 from .images import image_status, load_image_config, save_image_config, save_image_secret
 from .schema import DreamCreate, FeedbackCreate, WeatherSync
+
+logger = logging.getLogger("dreamloop.web")
 
 PACKAGE_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
@@ -110,6 +114,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "analysis_error_language_en": "Analysis content does not match its English label. Regenerate it before saving.",
         "analysis_error_language_zh": "Analysis content does not match its Chinese label. Regenerate it before saving.",
         "analysis_error_incomplete": "The analysis is too incomplete to verify. Regenerate it before saving.",
+        "analysis_error_image": "Image generation failed. Check the image provider settings and try again.",
         "analysis_fallback_en": "Showing English analysis because no valid Chinese analysis is available.",
         "analysis_fallback_zh": "Showing Chinese analysis because no valid English analysis is available.",
         "analysis_mismatch": "The stored language label does not match the analysis content. Regenerate this analysis before using it.",
@@ -277,6 +282,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "analysis_error_language_en": "分析内容与标记的英文不一致，请重新生成后再保存。",
         "analysis_error_language_zh": "分析内容与标记的中文不一致，请重新生成后再保存。",
         "analysis_error_incomplete": "分析内容不足，无法核对语言，请重新生成后再保存。",
+        "analysis_error_image": "图像生成失败，请检查图像提供方设置后重试。",
         "analysis_fallback_en": "当前显示英文分析，因为没有可用的中文分析。",
         "analysis_fallback_zh": "当前显示中文分析，因为没有可用的英文分析。",
         "analysis_mismatch": "已保存的语言标签与分析内容不一致；重新生成前不能使用这份分析。",
@@ -505,10 +511,56 @@ def _origin_tuple(value: str) -> tuple[str, str, int] | None:
     return parsed.scheme, parsed.hostname.rstrip(".").lower(), port
 
 
-def _is_same_origin_write(request: Request) -> bool:
+TOKEN_COOKIE = "dreamloop_token"
+TOKEN_HEADER = "x-dreamloop-token"
+# "testclient" mirrors the "testserver" entry in allowed_hosts: real sockets
+# always report an IP address, so it is unreachable in production.
+_LOOPBACK_CLIENT_HOSTS = {"127.0.0.1", "::1", "testclient"}
+UNAUTHORIZED_HTML = (
+    "<!doctype html><meta charset=\"utf-8\"><title>DreamLoop</title>"
+    "<h1>401 &mdash; access token required</h1>"
+    "<p>Open the access URL printed by <code>dreamloop web</code> "
+    "(it ends with <code>?token=...</code>).</p>"
+)
+
+
+def _token_matches(candidate: str, auth_token: str) -> bool:
+    if not candidate:
+        return False
+    # Compare bytes: compare_digest rejects str with non-ASCII characters,
+    # and an attacker controls the candidate.
+    return secrets.compare_digest(candidate.encode("utf-8"), auth_token.encode("utf-8"))
+
+
+def _has_valid_token(request: Request, auth_token: str | None) -> bool:
+    if not auth_token:
+        return False
+    return any(
+        _token_matches(candidate, auth_token)
+        for candidate in (
+            request.cookies.get(TOKEN_COOKIE, ""),
+            request.headers.get(TOKEN_HEADER, ""),
+            request.query_params.get("token", ""),
+        )
+    )
+
+
+def _is_same_origin_write(
+    request: Request,
+    auth_token: str | None = None,
+    *,
+    allow_unauthenticated_writes: bool = False,
+) -> bool:
     source = request.headers.get("origin") or request.headers.get("referer")
     if not source:
-        return True
+        # Browsers always send Origin or Referer on form/fetch writes, so a
+        # missing header means a non-browser client: allow it only from
+        # loopback, when it authenticates with the access token, or when the
+        # operator explicitly ran without auth (there is no token to offer).
+        if allow_unauthenticated_writes:
+            return True
+        client_host = request.client.host if request.client else ""
+        return client_host in _LOOPBACK_CLIENT_HOSTS or _has_valid_token(request, auth_token)
     return _origin_tuple(source) == _origin_tuple(str(request.base_url))
 
 
@@ -649,21 +701,65 @@ def _symbol_graph_svg(graph: dict[str, list[dict[str, Any]]]) -> str:
     return "".join(parts)
 
 
-def create_app(root: str | Path | None = None) -> FastAPI:
+def create_app(
+    root: str | Path | None = None,
+    *,
+    auth_token: str | None = None,
+    allow_unauthenticated_writes: bool = False,
+) -> FastAPI:
     app = FastAPI(title="DreamLoop", version="0.2.0")
-    app.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=["127.0.0.1", "localhost", "*.localhost", "[::1]", "testserver"],
-    )
+    if auth_token is None:
+        # The Host allowlist is DNS-rebinding protection for the
+        # unauthenticated loopback mode. With token auth the token is the
+        # gate, and legitimate non-loopback hostnames must reach the app.
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=["127.0.0.1", "localhost", "*.localhost", "[::1]", "testserver"],
+        )
 
     @app.middleware("http")
     async def reject_cross_origin_writes(request: Request, call_next: Any) -> Any:
-        if request.method not in {"GET", "HEAD", "OPTIONS"} and not _is_same_origin_write(request):
+        allowed = _is_same_origin_write(
+            request,
+            auth_token,
+            allow_unauthenticated_writes=allow_unauthenticated_writes,
+        )
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not allowed:
             return JSONResponse(
                 {"detail": "Cross-origin write requests are not allowed."},
                 status_code=status.HTTP_403_FORBIDDEN,
             )
         return await call_next(request)
+
+    if auth_token is not None:
+        # Registered last so it runs first: nothing (including /static) is
+        # served without a valid token.
+        @app.middleware("http")
+        async def require_token(request: Request, call_next: Any) -> Any:
+            if not _has_valid_token(request, auth_token):
+                if request.url.path.startswith("/api/"):
+                    return JSONResponse(
+                        {"detail": "A valid access token is required."},
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                    )
+                return HTMLResponse(UNAUTHORIZED_HTML, status_code=status.HTTP_401_UNAUTHORIZED)
+            needs_cookie = _token_matches(
+                request.query_params.get("token", ""), auth_token
+            ) and not _token_matches(request.cookies.get(TOKEN_COOKIE, ""), auth_token)
+            if needs_cookie and request.method in {"GET", "HEAD"} and not request.url.path.startswith("/api/"):
+                # Hand the token to a cookie and redirect it out of the URL so
+                # it stops landing in history, referrers, and access logs.
+                # API paths keep ?token= working: curl has no cookie jar.
+                response: Any = RedirectResponse(
+                    request.url.remove_query_params("token"),
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
+                response.set_cookie(TOKEN_COOKIE, auth_token, httponly=True, samesite="strict")
+                return response
+            response = await call_next(request)
+            if needs_cookie:
+                response.set_cookie(TOKEN_COOKIE, auth_token, httponly=True, samesite="strict")
+            return response
 
     loop = DreamLoop(root)
     loop.init()
@@ -677,6 +773,27 @@ def create_app(root: str | Path | None = None) -> FastAPI:
             raise AnalysisUnavailableError(
                 f"Dream {dream_id} has no valid {language} analysis."
             )
+
+    def stored_draft(draft_id: str) -> dict[str, Any] | None:
+        stored = loop.get_draft(draft_id)
+        if stored is None:
+            return None
+        try:
+            payload = json.loads(stored["analysis_json"])
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        normalized = normalize_analysis(payload)
+        return {
+            "id": stored["id"],
+            "content": stored["content"],
+            "reflections": stored["reflections"],
+            "reflections_json": json.dumps(stored["reflections"], ensure_ascii=False),
+            "analysis": normalized,
+            "analysis_json": normalized["raw_json"],
+            "language": stored["language"],
+        }
 
     def render_home(
         request: Request,
@@ -783,6 +900,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
         symbol: str = "",
         theme: str = "",
         analysis_error: str = "",
+        draft: str = "",
     ) -> Any:
         return render_home(
             request,
@@ -792,6 +910,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
             symbol_filter=symbol,
             theme_filter=theme,
             analysis_error=analysis_error,
+            draft=stored_draft(draft),
         )
 
     @app.get("/settings", response_class=HTMLResponse)
@@ -838,6 +957,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
     @app.post("/dreams")
     def create_dream_form(
         lang: str = "en",
+        draft: str = "",
         content: str = Form(...),
         tags: str = Form(""),
         manual_mood: str = Form(""),
@@ -860,6 +980,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 personal_association,
             ),
         )
+        loop.delete_draft(draft)
         return RedirectResponse(_dream_url(dream_id, lang), status_code=status.HTTP_303_SEE_OTHER)
 
     @app.post("/drafts/analyze", response_class=HTMLResponse)
@@ -905,6 +1026,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 response_status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
         except Exception:
+            logger.exception("Draft analysis failed for language %s", lang)
             return render_home(
                 request,
                 lang,
@@ -914,18 +1036,15 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 draft_reflections=reflections,
             )
 
-        return render_home(
-            request,
-            lang,
-            page="log",
-            draft={
-                "content": content.strip(),
-                "reflections": reflections,
-                "reflections_json": json.dumps(reflections, ensure_ascii=False),
-                "analysis": normalized,
-                "analysis_json": normalized["raw_json"],
-                "language": lang,
-            },
+        draft_id = loop.save_draft(
+            content,
+            language=lang,
+            analysis_json=normalized["raw_json"],
+            reflections=reflections,
+        )
+        return RedirectResponse(
+            _page_url("log", lang, draft=draft_id),
+            status_code=status.HTTP_303_SEE_OTHER,
         )
 
     @app.post("/drafts/language", response_class=HTMLResponse)
@@ -976,6 +1095,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
     def save_draft(
         request: Request,
         lang: str = "en",
+        draft: str = "",
         content: str = Form(...),
         analysis_json: str = Form(...),
         analysis_language: str = Form("en"),
@@ -984,17 +1104,17 @@ def create_app(root: str | Path | None = None) -> FastAPI:
         lang = _form_lang(lang)
         analysis_language = _form_lang(analysis_language)
         try:
-            draft = _draft_from_form(
+            draft_payload = _draft_from_form(
                 content,
                 analysis_json,
                 analysis_language,
                 reflections_json,
             )
             dream_id = loop.add_dream_with_analysis(
-                draft["content"],
-                draft["analysis_payload"],
+                draft_payload["content"],
+                draft_payload["analysis_payload"],
                 language=analysis_language,
-                reflections=draft["reflections"],
+                reflections=draft_payload["reflections"],
             )
         except (AnalysisLanguageMismatch, AnalysisIncomplete) as exc:
             return render_home(
@@ -1006,6 +1126,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 draft_reflections=_reflections_from_json(reflections_json),
                 response_status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
+        loop.delete_draft(draft)
         return RedirectResponse(_dream_url(dream_id, lang), status_code=status.HTTP_303_SEE_OTHER)
 
     @app.post("/dreams/{dream_id}/analyze")
@@ -1023,7 +1144,10 @@ def create_app(root: str | Path | None = None) -> FastAPI:
                 ),
                 status_code=status.HTTP_303_SEE_OTHER,
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Dream not found") from exc
         except Exception:
+            logger.exception("Analysis failed for dream %s (%s)", dream_id, lang)
             return RedirectResponse(
                 _dream_url(dream_id, lang, analysis_error="provider"),
                 status_code=status.HTTP_303_SEE_OTHER,
@@ -1077,8 +1201,9 @@ def create_app(root: str | Path | None = None) -> FastAPI:
         except AnalysisUnavailableError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception:
+            logger.exception("Image generation failed for dream %s", dream_id)
             return RedirectResponse(
-                _dream_url(dream_id, interface_language),
+                _dream_url(dream_id, interface_language, analysis_error="image"),
                 status_code=status.HTTP_303_SEE_OTHER,
             )
         return RedirectResponse(
@@ -1124,7 +1249,7 @@ def create_app(root: str | Path | None = None) -> FastAPI:
         analysis_error: str = "",
     ) -> Any:
         lang = _lang(lang)
-        if analysis_error not in {"", "provider", "language_en", "language_zh", "incomplete"}:
+        if analysis_error not in {"", "provider", "language_en", "language_zh", "incomplete", "image"}:
             analysis_error = ""
         try:
             dream = loop.get_dream(
@@ -1273,7 +1398,12 @@ def create_app(root: str | Path | None = None) -> FastAPI:
 
     @app.post("/api/import/ics")
     def api_import_ics(path: str) -> dict[str, int]:
-        return {"imported": loop.import_ics(path)}
+        try:
+            return {"imported": loop.import_ics(path)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="ICS file not found") from exc
 
     @app.post("/api/weather/sync")
     def api_weather_sync(payload: WeatherSync) -> dict[str, int]:

@@ -1,6 +1,6 @@
 # DreamLoop Project Context
 
-Last maintained: 2026-07-08
+Last maintained: 2026-07-26
 
 ## What This Project Is
 
@@ -29,7 +29,8 @@ DreamLoop is a local-first AI dream journal. The core promise is private capture
 - `src/dreamloop/cli.py`: Typer commands for init/add/list/show/analyze/doctor/demo/web/export/provider config.
 - `src/dreamloop/web.py`: FastAPI app, Jinja routes, JSON API, English/Chinese UI strings.
 - `src/dreamloop/export_markdown.py`: Markdown/Obsidian-style export.
-- `src/dreamloop/templates/` and `src/dreamloop/static/`: web UI.
+- `src/dreamloop/templates/` and `src/dreamloop/static/`: web UI. `static/tokens.css` holds the design tokens, `static/app.js` the progressive-reveal and interaction behavior.
+- `design.md` and `design-qa.md`: authoritative design-system spec and browser QA record for the v0.2 UI.
 - `tests/`: focused coverage for core workflow, API/web, CLI, AI/image config, packaging, README positioning, Markdown export.
 
 ## Product And Safety Rules
@@ -44,19 +45,9 @@ DreamLoop is a local-first AI dream journal. The core promise is private capture
 
 ## Current Growth-Maintenance Slice
 
-- README and README.zh-CN now lead with demo analysis output, a Detail screenshot, a shorter quick start, Docker, Markdown export, and a v0.2 roadmap focused on Markdown export, Docker, symbol graph, and GHCR.
+- v0.2.0 was released on 2026-07-25: Markdown/Obsidian export, the Docker demo, the Patterns symbol graph, and GHCR image publishing are all live.
+- README and README.zh-CN lead with demo analysis output, a Detail screenshot, a shorter quick start, Docker, and Markdown export.
 - `dreamloop demo` supports `--language en|zh` and `--if-empty`.
 - The Patterns page includes an inline-SVG symbol relationship graph, with an empty state when no analyzed dreams exist.
 - Docker files and a GHCR release/manual workflow were added. Main CI intentionally stays fast and does not build Docker images.
 - Open-source signals added: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and a repo label target of `good first issue`.
-
-## Current Worktree Note
-
-As of 2026-07-04, `git status --short` showed existing uncommitted work before this context file was added:
-
-- Modified: `.gitignore`, `CHANGELOG.md`, `src/dreamloop/cli.py`
-- Untracked: `src/dreamloop/export_markdown.py`, `tests/test_export_markdown.py`
-
-Treat those as user/previous-agent changes. Do not revert them unless explicitly asked.
-
-As of 2026-07-08, this maintenance run is on branch `codex/growth-maintenance`. The 2026-07-04 files above may still appear alongside this run's new edits; review before staging so unrelated previous-agent work is not accidentally mixed into a commit.

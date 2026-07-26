@@ -49,4 +49,34 @@
   document.querySelectorAll("[data-count]").forEach((node) => {
     if (!node.closest("[data-reveal]")) animateCount(node);
   });
+
+  const loadingForms = [...document.querySelectorAll("[data-loading-form]")];
+  const setLoading = (form, loading) => {
+    form.classList.toggle("is-loading", loading);
+    if (loading) form.setAttribute("aria-busy", "true");
+    else form.removeAttribute("aria-busy");
+    form.querySelectorAll("button[type='submit']").forEach((button) => {
+      button.disabled = loading;
+    });
+    const button = form.querySelector("[data-loading-button]");
+    if (!button || !form.dataset.loadingText) return;
+    if (loading) {
+      if (!button.dataset.idleText) button.dataset.idleText = button.textContent;
+      button.textContent = form.dataset.loadingText;
+    } else if (button.dataset.idleText) {
+      button.textContent = button.dataset.idleText;
+    }
+  };
+
+  loadingForms.forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (event.submitter?.hasAttribute("data-loading-skip")) return;
+      setLoading(form, true);
+    });
+  });
+
+  // bfcache restores the loading state frozen at submit time; reset it.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) loadingForms.forEach((form) => setLoading(form, false));
+  });
 })();

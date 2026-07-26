@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import re
 from collections import Counter
 from contextlib import AbstractContextManager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,6 +30,8 @@ from .images import ImageGenerator, build_image_generator, image_status
 from .visuals import build_dream_image_prompt, image_from_row, normalize_visual_memory
 
 FEEDBACK_RATINGS = {"resonates", "not_accurate", "unsure"}
+DRAFT_KEEP_COUNT = 20
+DRAFT_MAX_AGE_DAYS = 7
 
 
 class AnalysisUnavailableError(RuntimeError):
@@ -41,14 +44,20 @@ class DreamLoop:
         self.data_dir = self.root / ".dreamloop"
         self.db_path = self.data_dir / "dreamloop.sqlite3"
         self.images_dir = self.data_dir / "assets" / "images"
+        self._initialized = False
 
-    def init(self) -> None:
+    def init(self, force: bool = False) -> None:
+        # ponytail: cached per instance; if .dreamloop is deleted externally
+        # mid-run, call init(force=True) (or build a new DreamLoop) to rebuild.
+        if self._initialized and not force:
+            return
         self.data_dir.mkdir(parents=True, exist_ok=True)
         for name in ("exports", "imports"):
             (self.data_dir / name).mkdir(parents=True, exist_ok=True)
         self.images_dir.mkdir(parents=True, exist_ok=True)
         ensure_gitignore(self.root)
         migrate(self.db_path)
+        self._initialized = True
 
     def add_dream(
         self,
@@ -114,6 +123,78 @@ class DreamLoop:
             dream_id = int(cursor.lastrowid)
             self._store_analysis(db, dream_id, normalize_analysis(analysis), language)
             return dream_id
+
+    def save_draft(
+        self,
+        content: str,
+        *,
+        language: str = "en",
+        analysis_json: str,
+        reflections: dict[str, Any] | None = None,
+    ) -> str:
+        self.init()
+        draft_id = secrets.token_urlsafe(9)
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO dream_drafts (
+                    id, content, dream_date, language, reflections_json, analysis_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    draft_id,
+                    content.strip(),
+                    date.today().isoformat(),
+                    normalize_language(language),
+                    json.dumps(clean_reflections(reflections), ensure_ascii=False),
+                    analysis_json,
+                    datetime.now().isoformat(timespec="seconds"),
+                ),
+            )
+        self.prune_drafts()
+        return draft_id
+
+    def get_draft(self, draft_id: str) -> dict[str, Any] | None:
+        self.init()
+        if not draft_id:
+            return None
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM dream_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        draft = dict(row)
+        draft["reflections"] = parse_json_object(draft.pop("reflections_json"))
+        return draft
+
+    def delete_draft(self, draft_id: str) -> bool:
+        self.init()
+        if not draft_id:
+            return False
+        with self._connect() as db:
+            cursor = db.execute("DELETE FROM dream_drafts WHERE id = ?", (draft_id,))
+            return cursor.rowcount > 0
+
+    def prune_drafts(
+        self, *, keep: int = DRAFT_KEEP_COUNT, max_age_days: int = DRAFT_MAX_AGE_DAYS
+    ) -> int:
+        self.init()
+        cutoff = (datetime.now() - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                DELETE FROM dream_drafts
+                WHERE created_at < ?
+                   OR id NOT IN (
+                       SELECT id FROM dream_drafts
+                       ORDER BY created_at DESC, rowid DESC
+                       LIMIT ?
+                   )
+                """,
+                (cutoff, keep),
+            )
+            return cursor.rowcount
 
     def list_dreams(self) -> list[dict[str, Any]]:
         self.init()
@@ -409,16 +490,22 @@ class DreamLoop:
         resonant_themes: Counter[str] = Counter()
         with self._connect() as db:
             rows = db.execute(
-                "SELECT * FROM user_feedback WHERE analysis_language = ?",
+                """
+                SELECT user_feedback.rating AS rating, dream_analyses.*
+                FROM user_feedback
+                JOIN dream_analyses
+                  ON dream_analyses.dream_id = user_feedback.dream_id
+                 AND dream_analyses.language = user_feedback.analysis_language
+                WHERE user_feedback.analysis_language = ?
+                """,
                 (normalize_language(language),),
             ).fetchall()
         for row in rows:
-            try:
-                dream = self.get_dream(int(row["dream_id"]), language=language)
-            except KeyError:
-                continue
-            analysis = dream.get("analysis") or {}
-            if not analysis:
+            # language_valid re-detects the language from the stored text, so it
+            # cannot move into SQL; feedback without a valid analysis is skipped
+            # exactly as the per-dream get_dream() version did.
+            analysis = analysis_from_row(row)
+            if analysis is None or not analysis["language_valid"]:
                 continue
             rating_counts[row["rating"]] += 1
             if row["rating"] != "resonates":
