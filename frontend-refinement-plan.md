@@ -1,5 +1,10 @@
 # DreamLoop 前端优化计划（克制版）
 
+> **状态（2026-07-26）：历史文档，仅作记录。**
+> 六项组件（tabular-nums、主题滚动条、hover 平滑过渡、呼吸 loading、空状态线描图标、选中色）已全部落地。
+> 本文的设计前提（`--paper`/`--ink` 变量、Georgia/Cascadia 排版）已被 v0.2 的 Hallmark 重构取代。
+> 当前权威设计文档是 `design.md` + `design-qa.md`，请勿再据本文修改代码。
+
 ## 设计原则
 
 DreamLoop 现有一套自洽的视觉语言：**哑光纸墨质感 + 编辑排版 + 文学/终端混搭**。

@@ -64,6 +64,16 @@ def migrate(db_path: Path) -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS dream_drafts (
+                id TEXT PRIMARY KEY,
+                content TEXT NOT NULL,
+                dream_date TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT 'en',
+                reflections_json TEXT NOT NULL DEFAULT '{}',
+                analysis_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS dream_images (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 dream_id INTEGER NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
@@ -105,8 +115,6 @@ def migrate_analysis_table(db: sqlite3.Connection) -> None:
     if "language" in column_names and pk_columns == ["dream_id", "language"]:
         return
 
-    db.execute("ALTER TABLE dream_analyses RENAME TO dream_analyses_old")
-    create_analysis_table(db)
     required = {
         "dream_id",
         "emotional_tone",
@@ -116,27 +124,47 @@ def migrate_analysis_table(db: sqlite3.Connection) -> None:
         "confidence",
         "raw_json",
     }
-    if required.issubset(column_names):
-        language_expression = "language" if "language" in column_names else "'en'"
-        db.execute(
-            f"""
-            INSERT OR REPLACE INTO dream_analyses (
-                dream_id, language, emotional_tone, symbols_json, themes_json, summary,
-                confidence, raw_json
-            )
-            SELECT
-                dream_id,
-                COALESCE(NULLIF({language_expression}, ''), 'en'),
-                emotional_tone,
-                symbols_json,
-                themes_json,
-                summary,
-                confidence,
-                raw_json
-            FROM dream_analyses_old
-            """
+    if not required.issubset(column_names):
+        # Unknown shape: we cannot copy the rows, so keep them in a backup
+        # table instead of dropping user data.
+        backup_name = _unused_table_name(db, "dream_analyses_backup_unmigrated")
+        db.execute(f'ALTER TABLE dream_analyses RENAME TO "{backup_name}"')
+        create_analysis_table(db)
+        return
+
+    db.execute("ALTER TABLE dream_analyses RENAME TO dream_analyses_old")
+    create_analysis_table(db)
+    language_expression = "language" if "language" in column_names else "'en'"
+    db.execute(
+        f"""
+        INSERT OR REPLACE INTO dream_analyses (
+            dream_id, language, emotional_tone, symbols_json, themes_json, summary,
+            confidence, raw_json
         )
+        SELECT
+            dream_id,
+            COALESCE(NULLIF({language_expression}, ''), 'en'),
+            emotional_tone,
+            symbols_json,
+            themes_json,
+            summary,
+            confidence,
+            raw_json
+        FROM dream_analyses_old
+        """
+    )
     db.execute("DROP TABLE dream_analyses_old")
+
+
+def _unused_table_name(db: sqlite3.Connection, base_name: str) -> str:
+    name = base_name
+    suffix = 1
+    while db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone():
+        suffix += 1
+        name = f"{base_name}_{suffix}"
+    return name
 
 
 def create_analysis_table(db: sqlite3.Connection) -> None:

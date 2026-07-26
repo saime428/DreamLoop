@@ -6,11 +6,14 @@
     <meta name="theme-color" content="#080711">
     <meta name="color-scheme" content="dark">
     <title>{% if page == "dashboard" %}{{ t.dashboard_title }}{% elif page == "log" %}{{ t.log_title }}{% elif page == "patterns" %}{{ t.nav_patterns }}{% elif page == "gallery" %}{{ t.gallery_title }}{% else %}{{ t.nav_settings }}{% endif %} / DreamLoop</title>
+    <link rel="preload" as="font" type="font/woff2" href="{{ url_for('static', path='/fonts/noto/NotoSansSC-DreamLoop.woff2') }}?v=20260714-full-cmap" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="{{ url_for('static', path='/fonts/noto/NotoSerifSC-DreamLoop.woff2') }}?v=20260714-full-cmap" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', path='/tokens.css') }}?v=20260725-fx">
     <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260725-fx">
     <script src="{{ url_for('static', path='/app.js') }}?v=20260725-fx" defer></script>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">{{ "跳到主要内容" if lang == "zh" else "Skip to main content" }}</a>
     <div class="app-frame">
       <aside class="sidebar" aria-label="DreamLoop navigation">
         <a class="brand-mark" href="/?lang={{ lang }}" aria-label="DreamLoop home">
@@ -30,7 +33,7 @@
         </div>
       </aside>
 
-      <main class="dashboard page-{{ page }}" id="main-content">
+      <main class="dashboard page-{{ page }}" id="main-content" tabindex="-1">
         <header class="topbar" data-reveal style="--reveal-delay: 0ms;">
           <div>
             {% if page == "dashboard" %}
@@ -164,7 +167,7 @@
               <div class="form-actions">
                 <button type="submit" data-loading-button>{{ t.analyze_dream }}</button>
                 {% if analysis_error or not ai.ready %}
-                  <button type="submit" class="secondary-button" formaction="/dreams?lang={{ lang }}" formmethod="post" data-loading-skip>{{ t.save_without_ai }}</button>
+                  <button type="submit" class="secondary-button" formaction="/dreams?lang={{ lang }}{% if draft and draft.id %}&draft={{ draft.id }}{% endif %}" formmethod="post" data-loading-skip>{{ t.save_without_ai }}</button>
                 {% endif %}
               </div>
               <p class="loading-message" aria-live="polite">{{ t.analyzing_dream }}</p>
@@ -270,7 +273,7 @@
                   {% endif %}
                 </div>
               {% endif %}
-              <form method="post" action="/drafts/save?lang={{ lang }}" class="draft-actions" data-draft-save-form>
+              <form method="post" action="/drafts/save?lang={{ lang }}{% if draft.id %}&draft={{ draft.id }}{% endif %}" class="draft-actions" data-draft-save-form>
                 <textarea name="content" hidden>{{ draft.content }}</textarea>
                 <input type="hidden" name="analysis_language" value="{{ draft.language }}">
                 <textarea name="reflections_json" hidden>{{ draft.reflections_json }}</textarea>
@@ -702,21 +705,6 @@
         document.querySelectorAll("[data-lang]").forEach((control) => {
           control.addEventListener("click", () => {
             window.localStorage.setItem("dreamloop.lang", control.dataset.lang);
-          });
-        });
-        document.querySelectorAll("[data-loading-form]").forEach((form) => {
-          form.addEventListener("submit", (event) => {
-            const submitter = event.submitter;
-            if (submitter && submitter.hasAttribute("data-loading-skip")) return;
-            form.classList.add("is-loading");
-            form.setAttribute("aria-busy", "true");
-            form.querySelectorAll("button[type='submit']").forEach((button) => {
-              button.disabled = true;
-            });
-            const button = form.querySelector("[data-loading-button]");
-            if (button && form.dataset.loadingText) {
-              button.textContent = form.dataset.loadingText;
-            }
           });
         });
       })();

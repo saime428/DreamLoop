@@ -6,11 +6,14 @@
     <meta name="theme-color" content="#080711">
     <meta name="color-scheme" content="dark">
     <title>Dream #{{ dream.id }} / DreamLoop</title>
+    <link rel="preload" as="font" type="font/woff2" href="{{ url_for('static', path='/fonts/noto/NotoSansSC-DreamLoop.woff2') }}?v=20260714-full-cmap" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="{{ url_for('static', path='/fonts/noto/NotoSerifSC-DreamLoop.woff2') }}?v=20260714-full-cmap" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', path='/tokens.css') }}?v=20260725-fx">
     <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20260725-fx">
     <script src="{{ url_for('static', path='/app.js') }}?v=20260725-fx" defer></script>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">{{ "跳到主要内容" if lang == "zh" else "Skip to main content" }}</a>
     <div class="app-frame detail-frame">
       <aside class="sidebar" aria-label="DreamLoop navigation">
         <a class="brand-mark" href="/?lang={{ lang }}" aria-label="DreamLoop home">
@@ -30,7 +33,7 @@
         </div>
       </aside>
 
-      <main class="dashboard detail-dashboard page-detail" id="main-content">
+      <main class="dashboard detail-dashboard page-detail" id="main-content" tabindex="-1">
         <div class="detail-toolbar" data-reveal style="--reveal-delay: 0ms;">
           <a class="back-link" href="/?lang={{ lang }}">{{ t.back_dashboard }}</a>
           <nav class="language-toggle" aria-label="Language">
@@ -271,19 +274,6 @@
         document.querySelectorAll("[data-lang]").forEach((control) => {
           control.addEventListener("click", () => {
             window.localStorage.setItem("dreamloop.lang", control.dataset.lang);
-          });
-        });
-        document.querySelectorAll("[data-loading-form]").forEach((form) => {
-          form.addEventListener("submit", () => {
-            form.classList.add("is-loading");
-            form.setAttribute("aria-busy", "true");
-            form.querySelectorAll("button[type='submit']").forEach((button) => {
-              button.disabled = true;
-            });
-            const button = form.querySelector("[data-loading-button]");
-            if (button && form.dataset.loadingText) {
-              button.textContent = form.dataset.loadingText;
-            }
           });
         });
       })();

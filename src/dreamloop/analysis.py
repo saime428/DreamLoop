@@ -142,7 +142,10 @@ class OpenAICompatibleAnalyzer:
             response_format=self.response_format,
         )
         text = response.choices[0].message.content or "{}"
-        payload = json.loads(text)
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise AnalysisIncomplete("Analysis response is not valid JSON.") from exc
         if not isinstance(payload, dict):
             raise AnalysisIncomplete("Analysis response must be a JSON object.")
         return payload
@@ -193,6 +196,41 @@ class OpenAIAnalyzer(OpenAICompatibleAnalyzer):
         )
 
 
+def read_config_payload(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def write_config_payload(path: Path, payload: dict[str, Any]) -> None:
+    """Replace config.json atomically so a crash cannot truncate it.
+
+    A truncated file reads back as {} (see read_config_payload), which would
+    silently drop whichever section this write is not touching.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(payload, ensure_ascii=False, indent=2)
+    temporary_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as temporary:
+            temporary.write(content)
+            temporary_path = Path(temporary.name)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def save_ai_config(
     root: str | Path | None = None,
     *,
@@ -206,12 +244,9 @@ def save_ai_config(
     if base_url:
         config["base_url"] = base_url
     path = dreamloop_dir(root) / "config.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = read_config_payload(path)
     payload["ai"] = config
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_config_payload(path, payload)
     ensure_gitignore(root)
     return path
 
@@ -314,13 +349,11 @@ def test_provider_connection(root: str | Path | None = None) -> str:
 
 
 def load_ai_config(root: str | Path | None = None) -> dict[str, str]:
-    path = dreamloop_dir(root) / "config.json"
-    if not path.exists():
-        return default_ai_config("ollama")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    provider = payload.get("ai", {}).get("provider", "ollama")
-    config = default_ai_config(provider)
-    config.update({key: val for key, val in payload.get("ai", {}).items() if val is not None})
+    ai = read_config_payload(dreamloop_dir(root) / "config.json").get("ai")
+    if not isinstance(ai, dict):
+        ai = {}
+    config = default_ai_config(ai.get("provider", "ollama"))
+    config.update({key: val for key, val in ai.items() if val is not None})
     return config
 
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +8,14 @@ from typing import Protocol
 
 import httpx
 
-from .analysis import dreamloop_dir, ensure_gitignore, read_secret_file, save_secret
+from .analysis import (
+    dreamloop_dir,
+    ensure_gitignore,
+    read_config_payload,
+    read_secret_file,
+    save_secret,
+    write_config_payload,
+)
 
 DEFAULT_COMFYUI_BASE_URL = "http://127.0.0.1:8188"
 IMAGE_SECRET_NAME = "IMAGE_API_KEY"
@@ -35,13 +41,11 @@ class ImageGenerator(Protocol):
 
 
 def load_image_config(root: str | Path | None = None) -> dict[str, str]:
-    path = dreamloop_dir(root) / "config.json"
-    if not path.exists():
-        return default_image_config("local_card")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    provider = payload.get("image", {}).get("provider", "local_card")
-    config = default_image_config(provider)
-    config.update({key: val for key, val in payload.get("image", {}).items() if val is not None})
+    image = read_config_payload(dreamloop_dir(root) / "config.json").get("image")
+    if not isinstance(image, dict):
+        image = {}
+    config = default_image_config(image.get("provider", "local_card"))
+    config.update({key: val for key, val in image.items() if val is not None})
     return config
 
 
@@ -61,10 +65,9 @@ def save_image_config(
     if base_url:
         config["base_url"] = base_url
     path = dreamloop_dir(root) / "config.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = _read_config_payload(path)
+    payload = read_config_payload(path)
     payload["image"] = config
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_config_payload(path, payload)
     ensure_gitignore(root)
     return path
 
@@ -178,10 +181,3 @@ def load_image_secrets(root: str | Path | None = None) -> dict[str, str]:
     if os.getenv(IMAGE_SECRET_NAME):
         secrets[IMAGE_SECRET_NAME] = os.environ[IMAGE_SECRET_NAME]
     return secrets
-
-
-def _read_config_payload(path: Path) -> dict[str, object]:
-    if not path.exists():
-        return {}
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return payload if isinstance(payload, dict) else {}

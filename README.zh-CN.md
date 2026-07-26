@@ -82,6 +82,14 @@ docker compose up
 
 打开 `http://localhost:8765`。只有本地库为空时才会写入 demo 数据。Docker Compose 默认把 `.dreamloop/` 放在 `dreamloop-data` named volume；如果想在宿主机直接看到文件，把 volume 改成 `./.dreamloop:/app/.dreamloop`。
 
+如果不想从源码构建，可以直接拉取发布镜像：
+
+```bash
+docker run -p 127.0.0.1:8765:8765 -v dreamloop-data:/app/.dreamloop ghcr.io/saime428/dreamloop:latest
+```
+
+`-p` 请保留 `127.0.0.1:` 前缀：直接写 `-p 8765:8765` 会把应用发布到整个局域网。这种情况下该镜像仍会启用访问令牌（访问 URL 见 `docker logs`），但自带的 `docker-compose.yml` 关闭了令牌 —— 详见[网络暴露](#网络暴露)。
+
 ### Markdown / Obsidian 导出
 
 ```bash
@@ -158,6 +166,14 @@ Dashboard -> Log -> Detail -> Patterns -> Gallery -> Settings。
 - DeepSeek/OpenAI/Custom 只有显式配置后才会使用。
 - API key 写入 `.dreamloop/secrets.env`，不应进入提交。
 
+### 网络暴露
+
+`dreamloop web` 默认只监听 `127.0.0.1`，应用只能从本机访问，因此无需认证。除非完全信任所在网络，请保持默认回环绑定——仓库自带的 `docker-compose.yml` 在宿主机上也只发布 `127.0.0.1:8765`。威胁模型见 [SECURITY.md](SECURITY.md)。
+
+### 非回环绑定的访问令牌
+
+用非回环地址启动（例如 `dreamloop web --host 0.0.0.0`）会自动开启 token 认证：启动输出会打印一条以 `?token=...` 结尾的访问 URL，打开一次后浏览器会用 Cookie 保持登录。token 持久化在 `.dreamloop/web_token`，也可以用 `DREAMLOOP_TOKEN` 环境变量显式指定。Docker 场景请在 `docker logs <container>`（或 `docker compose logs dreamloop`）里找访问 URL。`--no-auth` 或 `DREAMLOOP_NO_AUTH=1` 会关闭 token——这意味着任何能连到该地址的人都能无认证读取整本日记；仓库自带的 compose 文件之所以设置它，是因为端口只发布在宿主机回环上。
+
 ## 本地数据模型
 
 ```text
@@ -169,6 +185,8 @@ Dashboard -> Log -> Detail -> Patterns -> Gallery -> Settings。
   exports/
   imports/
 ```
+
+`.dreamloop/` 相对**当前工作目录**创建。建议固定在一个目录里运行 DreamLoop：换目录启动会在新位置生成一本全新的空日记，而不是打开已有数据。
 
 ## 当前状态
 

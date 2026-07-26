@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import logging
 import sys
 from types import SimpleNamespace
 
 from typer.testing import CliRunner
 
-from dreamloop.cli import app
+from dreamloop.cli import _RedactAccessLogToken, app
 from dreamloop.images import save_image_config
 
 
@@ -84,6 +85,83 @@ def test_cli_image_test_reports_provider_status(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert "local visual cards" in result.output
+
+
+def test_access_log_filter_redacts_token_from_request_line():
+    request_line = "/log?lang=en&token=secret-token"
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:5100", "GET", request_line, "1.1", 200),
+        None,
+    )
+
+    assert _RedactAccessLogToken().filter(record) is True
+    assert record.args[2] == "/log?lang=en&token=REDACTED"
+    assert "secret-token" not in record.getMessage()
+
+
+def test_access_log_filter_leaves_untokened_records_alone():
+    args = ("127.0.0.1:5100", "GET", "/log?lang=en", "1.1", 200)
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None
+    )
+
+    assert _RedactAccessLogToken().filter(record) is True
+    assert record.args == args
+
+
+def _launch_web(monkeypatch, argv):
+    """Run `dreamloop web` with uvicorn stubbed, returning create_app's kwargs."""
+    captured: dict[str, object] = {}
+
+    def record_run(app_factory, **kwargs):
+        app_factory()
+
+    def fake_create_app(root=None, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=record_run))
+    monkeypatch.setattr("dreamloop.web.create_app", fake_create_app)
+    result = CliRunner().invoke(app, argv)
+    assert result.exit_code == 0, result.output
+    return captured, result.output
+
+
+def test_cli_web_loopback_binds_without_auth(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    kwargs, _ = _launch_web(monkeypatch, ["web"])
+
+    assert kwargs == {"auth_token": None, "allow_unauthenticated_writes": False}
+
+
+def test_cli_web_enables_token_auth_on_non_loopback_bind(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DREAMLOOP_TOKEN", "pinned-token")
+    monkeypatch.delenv("DREAMLOOP_NO_AUTH", raising=False)
+
+    kwargs, output = _launch_web(monkeypatch, ["web", "--host", "0.0.0.0"])
+
+    assert kwargs == {"auth_token": "pinned-token", "allow_unauthenticated_writes": False}
+    assert "DREAMLOOP_TOKEN" in output
+    assert "?token=pinned-token" in output
+    # The pinned token does not come from the file, so do not point users at it.
+    assert "web_token" not in output
+
+
+def test_cli_web_no_auth_flag_opts_out_of_token_and_write_checks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    kwargs, output = _launch_web(monkeypatch, ["web", "--host", "0.0.0.0", "--no-auth"])
+
+    assert kwargs == {"auth_token": None, "allow_unauthenticated_writes": True}
+    assert "token auth is disabled" in output
+    assert not (tmp_path / ".dreamloop" / "web_token").exists()
 
 
 def test_cli_web_suggests_alt_port_when_bind_fails(monkeypatch):

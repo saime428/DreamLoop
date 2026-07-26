@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import re
+import secrets
 import shutil
 from datetime import date
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Annotated
 
 import typer
 
-from .analysis import ai_status, save_ai_config, test_provider_connection
+from .analysis import ai_status, dreamloop_dir, save_ai_config, test_provider_connection
 from .core import DreamLoop
 from .export_markdown import export_markdown
 from .images import image_status, save_image_config, test_image_provider_connection
@@ -119,14 +124,98 @@ def demo(
     typer.echo("Run `dreamloop web` and open the Dashboard, Patterns, and Gallery pages.")
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+class _RedactAccessLogToken(logging.Filter):
+    """Keep ?token=... out of uvicorn's access log, which logs full query strings.
+
+    The web app redirects the token out of the URL after handing it to a cookie,
+    but that first request -- and every scripted ?token= call on /api/ -- would
+    still be written to the log verbatim.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str) and "token=" in args[2]:
+            redacted = re.sub(r"token=[^&\s]*", "token=REDACTED", args[2])
+            record.args = (*args[:2], redacted, *args[3:])
+        return True
+
+
+def _load_or_create_web_token() -> str:
+    path = dreamloop_dir() / "web_token"
+    if path.exists():
+        existing = path.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+    token = secrets.token_urlsafe(32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as temporary:
+            temporary.write(token + "\n")
+            temporary_path = Path(temporary.name)
+        os.chmod(temporary_path, 0o600)
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return token
+
+
 @app.command()
-def web(host: str = "127.0.0.1", port: int = 8765) -> None:
+def web(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    no_auth: Annotated[
+        bool,
+        typer.Option(
+            "--no-auth",
+            help="Disable token auth on non-loopback binds (DREAMLOOP_NO_AUTH=1 does the same).",
+        ),
+    ] = False,
+) -> None:
     import uvicorn
 
+    from .web import create_app
+
+    # First logging touchpoint in the project: server-side degradation paths
+    # in web.py log through logging.getLogger("dreamloop.web").
+    logging.basicConfig(level=logging.INFO)
+    logging.getLogger("uvicorn.access").addFilter(_RedactAccessLogToken())
+    auth_token: str | None = None
+    unauthenticated = False
+    if host not in LOOPBACK_HOSTS:
+        if no_auth or os.environ.get("DREAMLOOP_NO_AUTH") == "1":
+            # Without a token there is nothing for a scripted client to present,
+            # so header-less API writes stay open in this mode.
+            unauthenticated = True
+            typer.echo(
+                "WARNING: token auth is disabled; anyone who can reach this address can read all dreams."
+            )
+        else:
+            pinned = os.environ.get("DREAMLOOP_TOKEN")
+            auth_token = pinned or _load_or_create_web_token()
+            source = "DREAMLOOP_TOKEN" if pinned else ".dreamloop/web_token"
+            url_host = "<this-machine-address>" if host == "0.0.0.0" else host
+            typer.echo(f"Token auth enabled for non-loopback binding (token from {source}).")
+            typer.echo(f"Access URL: http://{url_host}:{port}/?token={auth_token}")
     if host == "0.0.0.0":
         typer.echo("WARNING: binding to 0.0.0.0 can expose private dream data on your network.")
     try:
-        uvicorn.run("dreamloop.web:create_app", factory=True, host=host, port=port)
+        uvicorn.run(
+            lambda: create_app(auth_token=auth_token, allow_unauthenticated_writes=unauthenticated),
+            factory=True,
+            host=host,
+            port=port,
+        )
     except OSError as exc:
         typer.echo(f"Failed to start DreamLoop on {host}:{port}: {exc}")
         typer.echo("If this port is blocked or already bound, try:")
