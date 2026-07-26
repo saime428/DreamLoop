@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+## v0.2.0 - 2026-07-25
+
 - Upgrade all six web pages with a shared local design system, page-specific atmospheric art, progressive reveal and count-up effects, native dream-card transitions, responsive navigation, and refreshed English/Chinese screenshots.
 - Reject malformed stored visual accent values before they reach inline CSS custom properties.
-- Bump the next release target to v0.2.0.
 - Add Markdown export with Obsidian-friendly frontmatter via `dreamloop export --format markdown`.
 - Export one `.md` file per dream plus an `_index.md` wikilink index under `.dreamloop/exports/dreamloop-export-markdown-YYYY-MM-DD/`.
 - Add Docker and docker-compose one-command demo.
