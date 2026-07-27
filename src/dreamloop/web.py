@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from . import __version__
 from .analysis import (
     AnalysisIncomplete,
     AnalysisLanguageMismatch,
@@ -707,7 +708,7 @@ def create_app(
     auth_token: str | None = None,
     allow_unauthenticated_writes: bool = False,
 ) -> FastAPI:
-    app = FastAPI(title="DreamLoop", version="0.2.0")
+    app = FastAPI(title="DreamLoop", version=__version__)
     if auth_token is None:
         # The Host allowlist is DNS-rebinding protection for the
         # unauthenticated loopback mode. With token auth the token is the

@@ -27,7 +27,7 @@ def test_project_version_is_consistent_across_package_and_web_app():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     app = create_app(ROOT)
 
-    assert pyproject["project"]["version"] == "0.2.0"
+    assert pyproject["project"]["version"] == "0.2.1"
     assert __version__ == pyproject["project"]["version"]
     assert app.version == pyproject["project"]["version"]
 
